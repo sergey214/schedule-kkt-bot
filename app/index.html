@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Расписание · Камчатский кооперативный техникум</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: #f2f3f7; --card: #ffffff; --text: #1c1e21; --muted: #6b7280;
+    --accent: #ff6e4f; --accent-soft: #ffe9e4; --line: #e5e7eb;
+  }
+  body.dark {
+    --bg: #18181b; --card: #232326; --text: #f4f4f5; --muted: #a1a1aa;
+    --accent: #ff7a5c; --accent-soft: #3a2620; --line: #3f3f46;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    padding-bottom: 24px;
+  }
+  header { padding: 16px 16px 8px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .week { color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; margin-top: 8px; padding: 5px 10px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600;
+  }
+  .updated { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .group-select { padding: 8px 16px; }
+  .group-input {
+    width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); font-size: 16px; outline: none;
+  }
+  .group-list {
+    margin-top: 8px; border-radius: 12px; background: var(--card);
+    overflow: hidden; border: 1px solid var(--line); max-height: 220px; overflow-y: auto;
+  }
+  .group-item { padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .group-item:last-child { border-bottom: none; }
+  .group-item.active { color: var(--accent); font-weight: 700; }
+  .tabs { display: flex; gap: 8px; padding: 12px 16px 4px; }
+  .tab {
+    flex: 1; text-align: center; padding: 9px 0; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); font-size: 14px; cursor: pointer;
+  }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  main { padding: 8px 16px; }
+  .day-title { font-size: 15px; font-weight: 700; margin: 14px 0 8px; }
+  .day-title span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+  .card {
+    background: var(--card); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
+    border: 1px solid var(--line);
+  }
+  .card.now { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .row1 { display: flex; align-items: baseline; gap: 10px; }
+  .pair-num { color: var(--accent); font-weight: 700; font-size: 13px; }
+  .pair-time { color: var(--muted); font-size: 13px; }
+  .subject { font-size: 15px; font-weight: 600; margin-top: 3px; }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .sub { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 14px; }
+  .sub .tag { color: var(--accent); font-weight: 700; font-size: 12px; margin-right: 6px; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+  .note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Расписание</h1>
+  <div class="week" id="week"></div>
+  <div class="badge" id="changesBadge" style="display:none"></div>
+  <div class="updated" id="updated"></div>
+</header>
+
+<div class="group-select">
+  <input id="groupInput" class="group-input" placeholder="Найди свою группу…" autocomplete="off">
+  <div class="group-list" id="groupList" style="display:none"></div>
+</div>
+
+<div class="tabs">
+  <div class="tab active" data-tab="today">Сегодня</div>
+  <div class="tab" data-tab="week">Неделя</div>
+</div>
+
+<main id="content"><div class="empty">Загружаю…</div></main>
+<div class="note">Данные берутся с koop41.ru. Если расписание меняется — бот сообщит в чат.</div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+if (tg) { try { tg.ready(); tg.expand(); if (tg.colorScheme === 'dark') document.body.classList.add('dark'); tg.onEvent('themeChanged', () => { document.body.classList.toggle('dark', tg.colorScheme === 'dark'); }); } catch (e) {} }
+
+let DATA = null, group = localStorage.getItem('group') || '', tab = 'today';
+const RU = ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"];
+
+async function load() {
+  const r = await fetch('schedule.json?_=' + Date.now());
+  if (!r.ok) { document.getElementById('content').innerHTML = '<div class="empty">Расписание ещё не загружено</div>'; return; }
+  DATA = await r.json();
+  document.getElementById('week').textContent = (DATA.week_start ? `с ${DATA.week_start} по ${DATA.week_end}` : '');
+  if (DATA.changes_note) { const b = document.getElementById('changesBadge'); b.textContent = '⚠ ' + DATA.changes_note; b.style.display = ''; }
+  if (DATA.parsed_at) document.getElementById('updated').textContent = 'обновлено: ' + new Date(DATA.parsed_at).toLocaleString('ru-RU');
+  render();
+}
+
+function currentWeekday() {
+  const d = new Date(); return RU[d.getDay() === 0 ? 6 : d.getDay() - 1];
+}
+
+function parseLessonText(raw) {
+  if (!raw) return null;
+  const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
+  const subject = lines[0] || '';
+  let teacher = '', room = '', extra = [];
+  lines.slice(1).forEach(line => {
+    const m = line.match(/№\s*([0-9]{1,3}[А-Яа-я]?)/);
+    if (m) room = m[1];
+    const t = line.match(/[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ]\.[А-ЯЁ]\./);
+    if (t) teacher = t[0];
+  });
+  lines.slice(1).forEach(line => {
+    let rest = line;
+    if (room) rest = rest.replace(/№\s*[0-9]{1,3}[А-Яа-я]?/, '');
+    if (teacher) rest = rest.replace(teacher, '');
+    rest = rest.trim().replace(/^[,\s]+|[,,\s]+$/g, '');
+    if (rest) extra.push(rest);
+  });
+  return { subject, teacher, room, extra };
+}
+
+function lessonHTML(l, nowPair) {
+  const t = (l.time || '').trim().replace('.', ':');
+  const now = (typeof nowPair === 'number' && l.pair === nowPair) ? ' now' : '';
+  let inner;
+  if (l.common || (l.raw && !l.raw1 && !l.raw2)) {
+    const p = parseLessonText(l.raw);
+    const meta = [p && p.teacher, p && p.room ? 'каб. ' + p.room : '', p && p.extra.length ? p.extra.join(', ') : ''].filter(Boolean).join(' · ');
+    inner = `<div class="subject">${p ? p.subject : (l.raw || '')}</div>
+             <div class="meta">${meta}</div>`;
+  } else {
+    inner = [1, 2].map(i => {
+      const p = parseLessonText(l['raw' + i] || '');
+      if (!p) return '';
+      const meta = [p.teacher, p.room ? 'каб. ' + p.room : '', p.extra.length ? p.extra.join(', ') : ''].filter(Boolean).join(' · ');
+      return `<div class="sub"><span class="tag">П${i}</span>${p.subject}
+              <div class="meta">${meta}</div></div>`;
+    }).join('');
+  }
+  return `<div class="card${now}"><div class="row1"><span class="pair-num">${l.pair}</span><span class="pair-time">${t}</span></div>${inner}</div>`;
+}
+
+function dayHTML(g, wd, nowPair) {
+  const day = DATA.groups[g] && DATA.groups[g][wd];
+  if (!day || !day.lessons.length) return `<div class="day-title">${wd}<span>пар нет</span></div><div class="empty">Свободный день 🎉</div>`;
+  return `<div class="day-title">${wd}<span>${day.date || ''}</span></div>` + day.lessons.map(l => lessonHTML(l, nowPair)).join('');
+}
+
+function currentPairIdx(lessons) {
+  const now = new Date();
+  const mins = now.getHours() * 60 + now.getMinutes();
+  for (const l of lessons) {
+    const m = (l.time || '').match(/(\d{1,2})\.(\d{2})-(\d{1,2})\.(\d{2})/);
+    if (!m) continue;
+    const start = +m[1] * 60 + +m[2], end = +m[3] * 60 + +m[4];
+    if (mins >= start && mins < end) return l.pair;
+  }
+  return null;
+}
+
+function render() {
+  const el = document.getElementById('content');
+  if (!DATA) return;
+  if (group) document.getElementById('groupInput').value = group;
+  if (!group) { el.innerHTML = '<div class="empty">Выбери свою группу выше</div>'; return; }
+  if (tab === 'today') {
+    const wd = currentWeekday();
+    if (wd === 'Воскресенье') { el.innerHTML = '<div class="empty">Воскресенье — пар нет 🎉</div>'; return; }
+    const lessons = (DATA.groups[group] && DATA.groups[group][wd] && DATA.groups[group][wd].lessons) || [];
+    el.innerHTML = dayHTML(group, wd, currentPairIdx(lessons));
+  } else {
+    el.innerHTML = DATA.days_order.map(wd => dayHTML(group, wd)).join('');
+  }
+}
+
+const input = document.getElementById('groupInput');
+const list = document.getElementById('groupList');
+input.addEventListener('input', () => {
+  const q = input.value.trim().toLowerCase();
+  if (!DATA) return;
+  const names = Object.keys(DATA.groups).filter(n => n.toLowerCase().includes(q));
+  if (!q && group) { list.style.display = 'none'; return; }
+  list.style.display = '';
+  list.innerHTML = names.slice(0, 40).map(n =>
+    `<div class="group-item${n === group ? ' active' : ''}" data-g="${n}">${n}</div>`).join('');
+});
+list.addEventListener('click', e => {
+  const item = e.target.closest('.group-item');
+  if (!item) return;
+  group = item.dataset.g;
+  localStorage.setItem('group', group);
+  list.style.display = 'none';
+  document.activeElement.blur();
+  render();
+});
+input.addEventListener('focus', () => { input.select(); });
+
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  tab = t.dataset.tab;
+  render();
+}));
+
+setInterval(() => { if (DATA && tab === 'today') render(); }, 60000);
+load();
+</script>
+</body>
+</html>
